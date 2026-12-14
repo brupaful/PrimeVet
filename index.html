@@ -519,6 +519,27 @@ html,body{background:var(--bg);color:var(--text);font-family:var(--fb);font-size
         <button class="bk-btn exp" onclick="exportJSON()">&#11015; Exportar JSON</button>
       </div>
       <div style="height:1px;background:var(--border2);margin:18px 0"></div>
+      <div class="bk-section" id="abk-sec">
+        <div class="bk-title">&#9201; Backup automático</div>
+        <div class="bk-desc">Salva uma cópia no dia e horário escolhidos. O app precisa estar aberto; se estiver fechado, o backup é feito assim que você abri-lo.</div>
+        <label class="chkrow" style="margin-top:12px"><input type="checkbox" class="chkbox" id="abk-on" onchange="abkSet()"><span class="chklbl">Ativar backup automático</span></label>
+        <div id="abk-opts" style="display:none">
+          <div class="fgrow" style="margin-top:12px">
+            <div class="fg" style="margin-bottom:0"><label class="fl">Frequência</label><select class="fs" id="abk-freq" onchange="abkSet()"><option value="d">Diário</option><option value="w">Semanal</option></select></div>
+            <div class="fg" style="margin-bottom:0"><label class="fl">Horário</label><input type="time" class="fi" id="abk-time" onchange="abkSet()"></div>
+          </div>
+          <div class="fg" id="abk-dow-wrap" style="margin-top:12px;margin-bottom:0"><label class="fl">Dia da semana</label><select class="fs" id="abk-dow" onchange="abkSet()"><option value="0">Domingo</option><option value="1">Segunda-feira</option><option value="2">Terça-feira</option><option value="3">Quarta-feira</option><option value="4">Quinta-feira</option><option value="5">Sexta-feira</option><option value="6">Sábado</option></select></div>
+          <div style="margin-top:12px"><label class="fl">Pasta</label>
+            <button class="bk-btn" id="abk-dirbtn" style="margin-top:0;background:var(--card2);border:1px solid var(--border2);color:var(--text)" onclick="abkPick()">&#128193; Escolher pasta</button>
+            <div class="bk-desc" id="abk-dirhint" style="margin-top:6px"></div>
+          </div>
+          <div class="bk-desc" id="abk-status" style="margin-top:10px"></div>
+          <button class="bk-btn" style="background:var(--card2);border:1px solid var(--border2);color:var(--text)" onclick="abkRun(true)">&#9201; Fazer backup agora</button>
+        </div>
+      </div>
+      <div style="height:1px;background:var(--border2);margin:18px 0"></div>
+
+      <div style="height:1px;background:var(--border2);margin:18px 0"></div>
       <div class="bk-section">
         <div class="bk-title">&#11014; Importar</div>
         <div class="bk-desc">Restaura a partir de um arquivo JSON. <strong style="color:var(--amber)">Substituirá todos os dados atuais.</strong></div>
@@ -661,6 +682,73 @@ function acAg(){
   l.classList.add('open');
 }
 document.addEventListener('click',function(e){if(!e.target.closest('.acwrap')){var l=g('aclist-ag');if(l)l.classList.remove('open');}});
+var abk={on:false,freq:'d',dow:1,time:'20:00',last:null,ref:null,dir:''},_abkDir=null,_abkBusy=false,_abkSnoozeUntil=0;
+try{var _as=JSON.parse(localStorage.getItem('uv5_abk')||'null');if(_as)for(var _k in _as)abk[_k]=_as[_k];}catch(e){}
+function abkSave(){try{localStorage.setItem('uv5_abk',JSON.stringify(abk));}catch(e){}}
+function idb(){return new Promise(function(res,rej){var r=indexedDB.open('primevet',1);r.onupgradeneeded=function(){r.result.createObjectStore('kv');};r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}
+function idbGet(k){return idb().then(function(db){return new Promise(function(res,rej){var q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=function(){res(q.result);};q.onerror=function(){rej(q.error);};});});}
+function idbSet(k,v){return idb().then(function(db){return new Promise(function(res,rej){var t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};});});}
+function abkJSON(){return JSON.stringify({version:3,app:'PRIME VET',exported:new Date().toISOString(),entries:entries,clinicas:clinicas,agenda:agenda},null,2);}
+function abkPrev(now){
+  var t=abk.time.split(':'),d=new Date(now.getFullYear(),now.getMonth(),now.getDate(),+t[0],+t[1],0,0);
+  if(abk.freq==='w')d.setDate(d.getDate()-((now.getDay()-abk.dow+7)%7));
+  if(d>now)d.setDate(d.getDate()-(abk.freq==='w'?7:1));
+  return d;
+}
+function abkNext(){var n=abkPrev(new Date());n.setDate(n.getDate()+(abk.freq==='w'?7:1));return n;}
+function abkUI(){
+  g('abk-on').checked=!!abk.on;g('abk-opts').style.display=abk.on?'block':'none';
+  g('abk-freq').value=abk.freq;g('abk-time').value=abk.time;g('abk-dow').value=String(abk.dow);
+  g('abk-dow-wrap').style.display=abk.freq==='w'?'block':'none';
+  var can=!!window.showDirectoryPicker;
+  g('abk-dirbtn').style.display=can?'flex':'none';
+  g('abk-dirbtn').textContent=abk.dir?'\uD83D\uDCC1 Pasta: '+abk.dir+' (trocar)':'\uD83D\uDCC1 Escolher pasta';
+  g('abk-dirhint').textContent=can?'Se o navegador recusar a pasta, crie uma subpasta (ex.: Backups PRIME VET) e escolha-a.':'Este navegador (iPhone/Safari) não permite escolher pasta: no horário, o app abre o menu para salvar em Arquivos, e-mail ou WhatsApp.';
+  g('abk-status').textContent=(abk.last?'Último backup: '+new Date(abk.last).toLocaleString('pt-BR')+'. ':'Nenhum backup automático ainda. ')+(abk.on?'Próximo: '+abkNext().toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})+'.':'');
+}
+function abkSet(){
+  abk.on=g('abk-on').checked;abk.freq=g('abk-freq').value;abk.time=g('abk-time').value||'20:00';abk.dow=+g('abk-dow').value;
+  abk.ref=new Date().toISOString();abkSave();abkUI();
+}
+function abkPick(){
+  if(!window.showDirectoryPicker){showToast('Este navegador não permite escolher pasta','var(--amber)');return;}
+  window.showDirectoryPicker({mode:'readwrite'}).then(function(h){_abkDir=h;abk.dir=h.name;abkSave();return idbSet('dir',h);}).then(abkUI)
+    .catch(function(e){if(e&&e.name!=='AbortError')showToast('Não foi possível usar essa pasta','var(--red)');});
+}
+function abkWrite(dir,name,txt){return dir.getFileHandle(name,{create:true}).then(function(fh){return fh.createWritable();}).then(function(w){return w.write(txt).then(function(){return w.close();});});}
+function abkShow(){var b=g('abk-banner');if(b)b.style.display='block';}
+function abkHide(){var b=g('abk-banner');if(b)b.style.display='none';}
+function abkSnooze(){_abkSnoozeUntil=Date.now()+30*60000;abkHide();}
+function abkRun(gesture){
+  var name='backup-primevet-'+ds()+'.json',txt=abkJSON();
+  var done=function(msg){abk.last=new Date().toISOString();abk.ref=abk.last;abkSave();abkUI();abkHide();showToast(msg,'var(--green)');};
+  if(_abkDir){
+    var q=_abkDir.queryPermission?_abkDir.queryPermission({mode:'readwrite'}):Promise.resolve('granted');
+    return q.then(function(st){
+      if(st==='granted')return true;
+      if(!gesture)return false;
+      return _abkDir.requestPermission({mode:'readwrite'}).then(function(s){return s==='granted';});
+    }).then(function(ok){
+      if(!ok){abkShow();return;}
+      return abkWrite(_abkDir,name,txt).then(function(){done('Backup salvo na pasta "'+_abkDir.name+'"');});
+    }).catch(function(){_abkSnoozeUntil=Date.now()+30*60000;showToast('Não foi possível gravar na pasta. Escolha a pasta novamente.','var(--red)');});
+  }
+  if(!gesture){abkShow();return;}
+  var f=new File([txt],name,{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){
+    return navigator.share({files:[f],title:name}).then(function(){done('Backup concluído');}).catch(function(e){if(!e||e.name!=='AbortError')showToast('Não foi possível compartilhar. Use Exportar JSON.','var(--red)');});
+  }
+  exportJSON();done('Backup exportado');
+}
+function abkCheck(){
+  if(!abk.on||_abkBusy||Date.now()<_abkSnoozeUntil)return;
+  if(abkPrev(new Date())>new Date(abk.ref||0)){_abkBusy=true;Promise.resolve(abkRun(false)).then(function(){_abkBusy=false;},function(){_abkBusy=false;});}
+}
+function abkInit(){
+  var go=function(){abkCheck();setInterval(abkCheck,60000);document.addEventListener('visibilitychange',function(){if(!document.hidden)abkCheck();});};
+  if(window.showDirectoryPicker&&window.indexedDB&&abk.dir){idbGet('dir').then(function(h){if(h)_abkDir=h;}).catch(function(){}).then(go);}else go();
+}
+abkInit();
 function all(){updM();dash();renderL();renderPend();renderCl();renderAgenda();}
 function updM(){gt('mname',MS[selM]);gt('yval',selY);gt('ano-lbl',selY);gt('res-ano',selY);}
 function prevMonth(){selM--;if(selM<0){selM=11;selY--;}all();}
@@ -1314,7 +1402,7 @@ function nav(page){
   gt('topbar-title',T[page]||page);gt('topbar-sub',S[page]||'');
   if(page==='lancamentos')renderL();if(page==='pendencias')renderPend();if(page==='clinicas')renderCl();if(page==='agenda')renderAgenda();
 }
-function openOv(id){g(id).classList.add('open');}
+function openOv(id){if(id==='ov-bk')abkUI();g(id).classList.add('open');}
 function closeOv(id){g(id).classList.remove('open');}
 function ovClose(e,id){if(e.target===g(id))closeOv(id);}
 function g(id){return document.getElementById(id);}
@@ -1323,6 +1411,10 @@ function sv(id,v){var el=g(id);if(el)el.value=v;}
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){closeOv('ov-exame');closeOv('ov-cl');closeOv('ov-bk');closeOv('ov-rel');closeOv('ov-ag');closePdfViewer();}});
 </script>
 <!-- TOAST FEEDBACK -->
+<div id="abk-banner" style="display:none;position:fixed;left:12px;right:12px;bottom:calc(var(--nav) + env(safe-area-inset-bottom,0px) + 10px);z-index:90;background:#1a1e2a;border:1px solid var(--amber);border-radius:14px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.5)">
+  <div style="font-size:15px;margin-bottom:10px">&#128190; Backup automático pendente. Toque para salvar agora.</div>
+  <div style="display:flex;gap:8px"><button class="bsave" style="flex:2;padding:10px" onclick="abkRun(true)">Salvar agora</button><button class="bcancel" style="flex:1;padding:10px" onclick="abkSnooze()">Depois</button></div>
+</div>
 <div id="toast" style="position:fixed;bottom:90px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--green);color:#0a1018;padding:12px 22px;border-radius:12px;font-family:var(--fh);font-size:15px;font-weight:700;z-index:9999;white-space:nowrap;box-shadow:0 4px 20px rgba(0,230,118,.4);opacity:0;transition:opacity .2s,transform .2s;pointer-events:none"></div>
 
 <!-- MODAL DE CONFIRMAÇÃO INLINE (substitui confirm() no iOS) -->
